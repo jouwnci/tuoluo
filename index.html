@@ -794,6 +794,17 @@ body[data-state="lib"] #libScreen { display: flex; }
   @keyframes countUrgent { from { transform: scale(1); } to { transform: scale(1.14); } }
   @media (prefers-reduced-motion: reduce) { .count-ring.urgent { animation: none; } }
   body.brawl .bench-card.waiting .tag { display: block; }
+  /* 大亂鬥已上場卡＝衝撞鈕：金色標籤＋玩家色邊框，點了就往最近敵人衝、
+     不用冷卻隨時可連按；候補卡照舊任抓丟球、淘汰灰叉不可點，
+     盤大小不變、不另加按鈕區 */
+  body.brawl .bench-card.dashable { cursor: pointer; }
+  body.brawl .red .bench-card.dashable { border-color: #cf8f97; }
+  body.brawl .blue .bench-card.dashable { border-color: #8fb0d8; }
+  body.brawl .bench-card.dashable .tag { display: block; background: #cfa93f; color: #4a2c00; }
+  body.brawl .bench-card.dashable:active {
+    transform: translateY(3px); box-shadow: 0 1px 0 rgba(0,0,0,.35);
+    filter: brightness(1.25);
+  }
   .bench-card.next-slide { cursor: grab; touch-action: none; }
   .bench-card.next-slide:active { cursor: grabbing; }
   #brawlHomeBtn:active { transform: translateY(3px); box-shadow: 0 2px 0 rgba(0,0,0,.45); }
@@ -921,7 +932,7 @@ body[data-state="lib"] #libScreen { display: flex; }
     <div class="seg" id="npcSeg" role="group" aria-label="NPC 難度">
       <button data-lv="0">🌱 新手</button><button data-lv="1" class="on">🔥 高手</button><button data-lv="2">👑 冠軍</button>
     </div>
-    <button class="menu-btn" id="menuBrawl"><span class="ic">💥</span><span>大亂鬥<small id="brawlKindNote">長方形大操場・三顆任抓・畫圈甩進場</small></span></button>
+    <button class="menu-btn" id="menuBrawl"><span class="ic">💥</span><span>大亂鬥<small id="brawlKindNote">長方形大操場・三顆任抓・上場點衝撞</small></span></button>
     <div class="seg" id="brawlSeg" role="group" aria-label="大亂鬥玩法">
       <button data-kind="npc" class="on">🤖 NPC</button><button data-kind="duo">👥 雙人同手機</button><button data-kind="net">📶 QR 兩支手機</button>
     </div>
@@ -7414,8 +7425,8 @@ function makeCustomTop(spec, guest) {
   var npcEntryX = 0, npcEntryY = -0.64;   // NPC 從上方滑進場的落點
   /* 大亂鬥：p1/p2 仍是兩邊隊伍（選角／三顆列），場上另外有 6 顆實體
      brawlTops（每邊三顆），一顆一顆滑出場同時混戰；長方形圓角盤、
-     齒輪沿外框、黑洞照舊，沒有回合、沒有按鈕技能、沒有半圈綠區。 */
-  var brawlTops = [], brawlNpcAt = 0;   // NPC 下一顆預定進場時間（0＝還沒排，等戰略時機）
+     齒輪沿外框、黑洞照舊，沒有回合、沒有技能鈕（上場卡本身就是衝撞鈕）、沒有半圈綠區。 */
+  var brawlTops = [], brawlNpcAt = 0, brawlNpcDashAt = 0;   // NPC 下一顆進場／下一次衝撞思考時間（0＝還沒排）
   var brawlDeadline = [0, 0];   // 兩邊各自的 5 秒進場期限（時間戳，0＝不用倒數）
   var brawlOver = false, brawlEndAt = 0, brawlResult = null, brawlMsgUntil = 0;
   var brawlForfeit = 0;         // 逾時棄權的是哪一邊（1 玩家／2 NPC／0 沒有）
@@ -7796,9 +7807,11 @@ function makeCustomTop(spec, guest) {
           '<span class="bmeta"><span class="bl">耐久</span><span class="bbar dur"><i></i></span><span class="bnum dur-num">--</span></span>' +
           '<span class="bskill">★ 技能</span></span>' +
           '<span class="tag"></span><span class="count-ring" aria-hidden="true"><b></b></span>';
-        // 觸控是按住任抓畫圈甩進場（pointerdown 在下方接）；click 只留鍵盤 Enter 選顆
+        // 觸控走 pointerdown（任抓畫圈甩進場／上場卡點衝撞）；click 只留鍵盤 Enter
         btn.addEventListener("click", function (e) {
-          if (e.detail === 0 && roundHuman(p)) chooseRoundTop(p, idx);
+          if (e.detail !== 0) return;
+          if (mode === "brawl") brawlDashTap(p.id, idx);   // 上場卡 Enter＝衝撞
+          else if (roundHuman(p)) chooseRoundTop(p, idx);
         });
         p.benchEl.appendChild(btn);
         p.benchCards.push({
@@ -9039,8 +9052,9 @@ function makeCustomTop(spec, guest) {
      難度越高反應越快、補進場越挑剋玩家場上陀螺的屬性，隨機正逆轉，
      尾巴照屬性。雙方皆然：場上
      沒有自己陀螺時（含開場第一顆）下一顆 5 秒內要進場，逾時棄權
-     整場判負；場上還有自己陀螺時下一顆自己抓時機。沒有按鈕技能、
-     沒有半圈綠區，經驗／能量先不結算。 */
+     整場判負；場上還有自己陀螺時下一顆自己抓時機。已上場的卡片
+     變衝撞鈕：點一下往最近敵人衝、不用冷卻隨時可連按，NPC 上場
+     陀螺照難度節奏自己衝；沒有半圈綠區，經驗／能量先不結算。 */
   function brawlWaiting(side) {   // 待出場池：不用指定順序，任一顆都能抓
     return brawlTops.filter(function (e) {
       return e.id === side && !e.launched && !e.eliminated;
@@ -9134,7 +9148,7 @@ function makeCustomTop(spec, guest) {
     resetGift(); resetPortal();   // 大亂鬥沒有技能，禮物不掉；黑洞照常
     shake = 0; flash = 0; battleAge = 0;
     brawlOver = false; brawlResult = null; brawlEndAt = 0; brawlForfeit = 0;
-    brawlSlides = {}; throwSlides = {}; brawlNpcSlide = null; brawlNpcAt = 0;
+    brawlSlides = {}; throwSlides = {}; brawlNpcSlide = null; brawlNpcAt = 0; brawlNpcDashAt = 0;
     hideAllFieldTopObjects();   // 上一場（回合戰／大亂鬥）盤面物件全清，不留幽靈陀螺
     players.forEach(function (p) {
       p.dead = [false, false, false];
@@ -9180,18 +9194,21 @@ function makeCustomTop(spec, guest) {
         var durPct = dead ? 0 : e.launched && e.maxDurability > 0
           ? Math.max(0, Math.round(e.durability / e.maxDurability * 100)) : 100;
         var human = brawlHumanSide(p.id);
+        var dashable = human && onField && !e.out && !brawlOver;   // 已上場未淘汰：卡片變衝撞鈕
         var tag = dead ? "淘汰"
           : brawlForfeit === p.id && waiting ? "棄權"
           : waiting ? (human ? "任抓一顆" : "候補")
+          : dashable ? "💥 衝撞"
           : onField ? "場上" : "";
-        var sig = [p.team[i], dead, waiting, onField, cap, durPct, tag, brawlOver, e.spinDir].join("|");
+        var sig = [p.team[i], dead, waiting, onField, dashable, cap, durPct, tag, brawlOver, e.spinDir].join("|");
         if (card.sig === sig) continue;
         card.sig = sig;
         card.btn.className = "bench-card" + (dead ? " dead" : "") +
           (waiting ? " waiting" : "") +
           (human && waiting ? " current" : "") + (onField ? " picked" : "") +
-          (human && waiting && !brawlOver ? " next-slide" : "");
-        card.btn.disabled = !(human && waiting && !brawlOver);
+          (human && waiting && !brawlOver ? " next-slide" : "") +
+          (dashable ? " dashable" : "");
+        card.btn.disabled = !((human && waiting && !brawlOver) || dashable);
         card.btn.style.opacity = "";
         card.nameEl.textContent = (e.spinDir < 0 ? "↺ " : "↻ ") + top.name;   // 顯示畫好的方向
         card.nameEl.style.color = top.light;
@@ -9200,7 +9217,9 @@ function makeCustomTop(spec, guest) {
         card.durBar.style.width = durPct + "%"; card.durNum.textContent = durPct + "%";
         card.btn.setAttribute("aria-label", p.name + " " + top.name +
           (dead ? " 已淘汰" : waiting && human ? " 待出場，任抓一顆按住畫圈定正逆轉，往場內甩出去"
-            : waiting ? " 候補，等時機進場" : onField ? " 場上混戰中" : " 等待上場") +
+            : waiting ? " 候補，等時機進場"
+            : dashable ? " 已上場，點一下衝撞往最近的敵人衝，不用冷卻隨時可按"
+            : onField ? " 場上混戰中" : " 等待上場") +
           " 轉速" + cap + "% 耐久" + durPct + "%");
         if (card.brawlDrawn !== p.team[i] * 1000 + pool.length) {
           card.brawlDrawn = p.team[i] * 1000 + pool.length;
@@ -9270,6 +9289,76 @@ function makeCustomTop(spec, guest) {
     if (e.id === 2) brawlNpcAt = 0;   // 這顆進了，下一顆重新照戰略等時機
     renderBrawlBench();
     if (brawlKind === "net" && NET.role === "host") netSendBrawlSnapshot(true);
+  }
+  /* 大亂鬥衝撞：已上場的卡片就是衝撞鈕，點一下往最近的敵人衝。
+     推力照回合制衝撞同一公式（重量／軸心 moveMul／藤蔓暴風雪牽制），
+     總速度封頂照碰撞數值安全上限 3.0，連按只會維持滿速轉向追敵、
+     不會疊到失控。不用冷卻、隨時可連按，也不扣轉速（不設隱形
+     冷卻）；在齒輪帶上點＝脫離齒輪帶衝下來，跟回合制主動操作一樣。
+     騰空／黑洞裡／已出界不能衝（跟回合制被定住不能動同一套）。 */
+  function brawlDash(e) {
+    if (mode !== "brawl" || state !== "battle" || brawlOver) return false;
+    if (!e || !e.launched || e.eliminated || e.out || e.burst) return false;
+    if (e.energy <= 0 || e.airTime > 0 || e.portalTime > 0) return false;
+    var foe = brawlNearestFoe(e);
+    if (!foe) return false;   // 場上還沒有敵人：沒目標不亂衝
+    var top = curTop(e);
+    if (!top) return false;
+    if (e.gearTime > 0) { e.gearTime = 0; e.gearCd = Math.max(e.gearCd, 0.45); }
+    var dx = foe.x - e.x, dy = foe.y - e.y, d = Math.hypot(dx, dy) || 1;
+    var dashPow = (0.78 + 0.18 * top.moveMul) * 2 * top.moveMul / top.mass *
+      (e.vineTime > 0 ? 0.35 : 1) * (e.blizzardTime > 0 ? 0.6 : 1);
+    e.vx += (dx / d) * dashPow; e.vy += (dy / d) * dashPow;
+    var sp = Math.hypot(e.vx, e.vy), cap = 3.0;   // 現有速度上限（碰撞封頂同值）
+    if (sp > cap) { e.vx *= cap / sp; e.vy *= cap / sp; }
+    e.dashTime = 0.45;   // 跟回合制一樣標記衝撞中
+    e.speedFx = Math.max(e.speedFx, 0.45);   // 殘影火花＋屬性尾巴看得出有衝
+    burst(e.x, e.y, e.light, 10, 0.5);
+    spawnBrawlEntryFx(e, e.vx, e.vy, 3);
+    sfxDash();
+    return true;
+  }
+  function brawlDashTap(side, idx) {   // 真人點上場卡：自己的邊才算（雙人上下各自點）
+    if (mode !== "brawl" || state !== "battle" || brawlOver) return false;
+    if (!brawlHumanSide(side)) return false;
+    var e = brawlEntity(side, idx);
+    if (!e || !e.launched || e.eliminated || e.out) return false;
+    ensureAudio();
+    if (brawlKind === "net" && NET.role === "guest") {
+      netSend({ t: "brawlDash", idx: idx });   // 房主權威執行，快照校正
+      brawlDash(e);   // 自己畫面先衝（手感即時，跟丟球樂觀進場同一套）
+      return true;
+    }
+    if (!brawlDash(e)) return false;
+    if (brawlKind === "net" && NET.role === "host") netSendBrawlSnapshot(true);
+    return true;
+  }
+  function updateBrawlNpcDash(now) {   // NPC 上場陀螺也會衝撞：照難度節奏思考，不每幀連發
+    if (brawlKind !== "npc" || brawlOver || now < brawlNpcDashAt) return;
+    brawlNpcDashAt = now + [2600, 1700, 1050][npcLevel] * (0.75 + Math.random() * 0.6);
+    var best = null, bestScore = -1e9;
+    brawlTops.forEach(function (q) {
+      if (q.id !== 2 || !q.launched || q.eliminated || q.out || q.burst ||
+          q.airTime > 0 || q.portalTime > 0 || q.energy <= 0) return;
+      var foe = brawlNearestFoe(q);
+      if (!foe) return;
+      var dx = foe.x - q.x, dy = foe.y - q.y, dist = Math.hypot(dx, dy);
+      if (dist < 0.34) return;   // 貼身了不用衝，碰撞自然發生
+      var score = Math.random() * [0.9, 0.55, 0.25][npcLevel];   // 新手偏隨機、冠軍偏挑時機
+      if (dist < [1.5, 1.9, 2.4][npcLevel]) score += 1;   // 距離衝得到才衝
+      var toward = (q.vx * dx + q.vy * dy) / dist;   // 目前朝敵人的速度分量
+      if (toward < 0.25) score += 0.45;   // 沒朝敵人去：衝一下轉向追
+      if (q.gearTime > 0) {   // 在齒輪帶上：敵人在內側前方才脫離衝下來，不然繼續繞圈加速
+        var info = brawlRectInfo(q.x, q.y);
+        var inwardDot = (-info.nx * dx - info.ny * dy) / dist;
+        if (inwardDot < [0.15, 0.45, 0.62][npcLevel]) return;
+        score += 0.5;
+      }
+      if (foe.maxDurability > 0 && foe.durability / foe.maxDurability < 0.35)
+        score += [0.1, 0.3, 0.55][npcLevel];   // 對手快爆了：補一衝收尾
+      if (score > bestScore) { bestScore = score; best = q; }
+    });
+    if (best && Math.random() < [0.45, 0.72, 0.92][npcLevel]) brawlDash(best);
   }
   function brawlNpcPick() {   // 補進場挑哪顆：難度越高越挑剋玩家場上陀螺的屬性
     var wait = brawlWaiting(2);
@@ -9779,7 +9868,10 @@ function makeCustomTop(spec, guest) {
     stepPortal(dt);   // 黑洞：開場 3 秒後出現、每 3 秒換位（林克時間跟著慢）
     if (!brawlOver) {
       updateBrawlEntryRules(now);   // 場上沒自己陀螺：5 秒內進下一顆，逾時棄權
-      if (!brawlOver && brawlKind === "npc") updateBrawlNpcStrategy(now);   // NPC 照戰略補進場，不全丟
+      if (!brawlOver && brawlKind === "npc") {
+        updateBrawlNpcStrategy(now);   // NPC 照戰略補進場，不全丟
+        updateBrawlNpcDash(now);   // NPC 上場陀螺照難度節奏衝撞
+      }
     }
     stepNpcSlide(realDt == null ? dt : realDt, now);
     brawlTops.forEach(function (p) {
@@ -9803,6 +9895,12 @@ function makeCustomTop(spec, guest) {
       if (tryPortalCapture(p, dt)) return;   // 任一顆跑進洞口就被吸進去
       p.gearCd = Math.max(0, p.gearCd - dt);
       p.hopTime = Math.max(0, p.hopTime - dt);
+      p.dashTime = Math.max(0, p.dashTime - dt);
+      p.speedFx = Math.max(0, p.speedFx - dt);
+      if (p.speedFx > 0 && Math.random() < dt * 22) sparks.push({   // 衝撞殘影火花（跟回合制同一套）
+        x: p.x, y: p.y, vx: -p.vx * 0.35, vy: -p.vy * 0.35,
+        life: 0.32, max: 0.32, color: curTop(p) ? curTop(p).light : "#ffffff",
+        size: 2.5 + Math.random() * 3 });
       if (p.airTime > 0) { stepAirborne(p, dt); return; }
       var ar = arena(), pTop = curTop(p);
       /* 中心最低、往四邊高：照正規化位置往中心拉，離邊越近坡越陡。
@@ -10059,7 +10157,9 @@ function makeCustomTop(spec, guest) {
     p.benchCards.forEach(function (card, idx) {
       card.btn.addEventListener("pointerdown", function (e) {
         if (mode === "brawl" && state === "battle" && !brawlOver) {
-          if (startBrawlSlide(e.pointerId, e.clientX, e.clientY, p.id, idx))
+          // 候補卡任抓丟球；已上場卡點一下衝撞（不用冷卻，連按有效）
+          if (startBrawlSlide(e.pointerId, e.clientX, e.clientY, p.id, idx) ||
+              brawlDashTap(p.id, idx))
             e.preventDefault();
         } else if (["ready", "countdown", "shoot"].indexOf(state) >= 0) {
           // 回合戰任抓一顆未淘汰的（雙人上下多點同時抓，互不干擾）
@@ -15900,7 +16000,7 @@ $L("libBack").addEventListener("click", function () { if (lib.id) { lib.id = nul
       document.getElementById("brawlKindNote").textContent =
         brawlMenuKind === "duo" ? "雙人同手機・上下各三顆・同時畫圈丟球"
         : brawlMenuKind === "net" ? "QR 兩支手機・開房間掃碼加入・即時同步"
-        : "長方形大操場・三顆任抓・畫圈甩進場";
+        : "長方形大操場・三顆任抓・上場點衝撞";
       tone(600, 0.12, "triangle", 0.1);
     });
   });
@@ -16912,6 +17012,7 @@ $L("libBack").addEventListener("click", function () { if (lib.id) { lib.id = nul
           fall: e.fall, vanish: e.vanish, vanishTotal: e.vanishTotal,
           vanishKind: e.vanishKind, gearTime: e.gearTime, gearBoost: e.gearBoost,
           airTime: e.airTime, airHeight: e.airHeight,
+          speedFx: e.speedFx, dashTime: e.dashTime,
           portalTime: e.portalTime, portalCd: e.portalCd };
       }) });
   }
@@ -16944,6 +17045,7 @@ $L("libBack").addEventListener("click", function () { if (lib.id) { lib.id = nul
       e.vanishKind = sp.vanishKind || "";
       e.gearTime = sp.gearTime || 0; e.gearBoost = sp.gearBoost || 0;
       e.airTime = sp.airTime || 0; e.airHeight = sp.airHeight || 0;
+      e.speedFx = sp.speedFx || 0; e.dashTime = sp.dashTime || 0;
       e.portalTime = sp.portalTime || 0; e.portalCd = sp.portalCd || 0;
       if (!heldLocally) {
         e.spinDir = sp.spinDir < 0 ? -1 : 1;
@@ -16998,6 +17100,13 @@ $L("libBack").addEventListener("click", function () { if (lib.id) { lib.id = nul
     }
     brawlTops.forEach(function (e) {
       if (e.eliminated && e.vanish > 0) stepBrawlVanish(e, dt);
+      if (e.speedFx > 0) {   // 房主衝撞的殘影火花，客方照快照播
+        e.speedFx = Math.max(0, e.speedFx - dt);
+        if (e.launched && !e.eliminated && Math.random() < dt * 22) sparks.push({
+          x: e.x, y: e.y, vx: -e.vx * 0.35, vy: -e.vy * 0.35,
+          life: 0.32, max: 0.32, color: curTop(e) ? curTop(e).light : "#ffffff",
+          size: 2.5 + Math.random() * 3 });
+      }
     });
     if (brawlOver && state === "battle" && brawlEndAt && now >= brawlEndAt)
       finishBrawl();
@@ -17166,6 +17275,12 @@ $L("libBack").addEventListener("click", function () { if (lib.id) { lib.id = nul
       } else {
         netSendBrawlSnapshot(true);   // 退回：快照把客方樂觀進場校正回待出場
       }
+      return;
+    }
+    if (m.t === "brawlDash" && NET.role === "host" && mode === "brawl" &&
+        state === "battle" && !brawlOver) {
+      var de = brawlEntity(2, parseInt(m.idx, 10));   // 客方點衝撞：房主權威執行
+      if (de && brawlDash(de)) netSendBrawlSnapshot(true);
       return;
     }
     if (m.t === "brawlPortal" && NET.role === "host" && mode === "brawl") {
