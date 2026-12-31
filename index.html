@@ -9671,8 +9671,10 @@ function makeCustomTop(spec, guest) {
   function brawlCollide(a, b) {
     // 敵隊碰撞照回合制同一套：動量守恆擊退、屬性相剋、反迴旋互偷轉速、
     // 耐久傷害照衝量／轉速／材質韌性、重撞才騰空。
-    // 同隊不打自己：只位置分離＋弱彈開輕推，不扣耐久、不扣轉速、
-    // 不騰空撞飛、不觸發反迴旋均速（玩家與 NPC 兩邊都適用）
+    // 同隊相撞：彈開力道與敵隊完全相同（速度交換照同一套公式，
+    // 避免大家全擠在中心），但不扣耐久、不扣轉速、不觸發反迴旋均速、
+    // 不騰空——沒騰空齒輪帶就攔得住，不會因同隊碰撞爆裂或出界淘汰
+    // （NPC／雙人／QR 共用這支，三種都適用）
     var dx = b.x - a.x, dy = b.y - a.y;
     var dist = Math.hypot(dx, dy), minDist = TOP_R * 2;
     if (dist <= 0.0001 || dist >= minDist) return;
@@ -9682,15 +9684,7 @@ function makeCustomTop(spec, guest) {
     b.x += nx * overlap; b.y += ny * overlap;
     var rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
     if (rel >= 0) return;
-    if (a.id === b.id) {   // 同隊輕推：弱彈性、衝量封頂，推不飛也不扣任何數值
-      var sm1 = curTop(a).mass, sm2 = curTop(b).mass;
-      var sImpact = -rel, sCap = 0.35;
-      var sDv1 = Math.min(sCap, 1.15 * sm2 / (sm1 + sm2) * sImpact);
-      var sDv2 = Math.min(sCap, 1.15 * sm1 / (sm1 + sm2) * sImpact);
-      a.vx -= nx * sDv1; a.vy -= ny * sDv1;
-      b.vx += nx * sDv2; b.vy += ny * sDv2;
-      return;
-    }
+    var sameTeam = a.id === b.id;
     var impact = -rel;
     var t1 = curTop(a), t2 = curTop(b);
     var m1 = t1.mass, m2 = t2.mass;
@@ -9705,6 +9699,23 @@ function makeCustomTop(spec, guest) {
     var dv2 = (1 + rest) * m1 / (m1 + m2) * impact * grind;
     a.vx -= nx * dv1; a.vy -= ny * dv1;
     b.vx += nx * dv2; b.vy += ny * dv2;
+    if (sameTeam) {
+      // 彈開到此為止：速度上限與敵隊相同，火花／音效照撞擊力道出，
+      // 但下面的轉速扣除、反迴旋均速、耐久傷害、騰空判定全部跳過，
+      // 同隊撞再兇也只彈開、不扣任何數值、不會爆裂或飛出界淘汰
+      [a, b].forEach(function (pp) {
+        var sp = Math.hypot(pp.vx, pp.vy), cap = 3.0;
+        if (sp > cap) { pp.vx *= cap / sp; pp.vy *= cap / sp; }
+      });
+      var smx = (a.x + b.x) / 2, smy = (a.y + b.y) / 2;
+      burst(smx, smy, "#cfa93f", Math.round(8 + impact * 22), 0.6 + impact * 0.7);
+      burst(smx, smy, "#ffffff", Math.round(4 + impact * 10), 0.9 + impact * 0.6);
+      if (!reduced) shake = Math.min(10, impact * 7);
+      flash = Math.min(0.22, impact * 0.18);
+      sfxClash(impact / 2.2);
+      if (impact > 1.1 && navigator.vibrate) navigator.vibrate(30);
+      return;
+    }
     var advEl1 = beatsEl(t1.element, t2.element) ? 1.12 : 1;
     var advEl2 = beatsEl(t2.element, t1.element) ? 1.12 : 1;
     if (oppSpin && impact > 0.45 && performance.now() - lastOppAt > 1100) {
